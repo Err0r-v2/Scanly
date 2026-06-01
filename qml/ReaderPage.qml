@@ -294,12 +294,7 @@ Page {
             source.fetchChapters(page.mangaId, settings.preferredLanguages)
     }
 
-    Component.onDestruction: {
-        epaper.resetAppLoadRefreshMode()
-        // Drop the QML pixmap cache, it accumulates decoded page bitmaps
-        // (~13 MB each) for as long as the reader stays open.
-        imageCache.clearMemoryCache()
-    }
+    Component.onDestruction: epaper.resetAppLoadRefreshMode()
 
     Connections {
         target: source
@@ -523,7 +518,14 @@ Page {
                         anchors.fill: parent
                         anchors.margins: page.chromeVisible ? 1 : 0
                         fillMode: Image.PreserveAspectFit
-                        cache: true
+                        // Bitmap-level RAM bound: only the 1-2 visible pages are
+                        // ever instantiated, so caching decoded pages (~14 MB
+                        // RGBA each) buys nothing here (PageImageCache already
+                        // gives instant on-disk reuse), and during an
+                        // auto-advance marathon (reader never destroyed) the
+                        // retained bitmaps were the real heap growth. Decode
+                        // from the local pre-scaled JPEG on demand instead.
+                        cache: false
                         asynchronous: true
                         source: page.displaySource(page.pageUrls[pageIndex], page.imageGeneration)
                         onStatusChanged: {

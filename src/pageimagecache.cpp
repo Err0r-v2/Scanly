@@ -15,6 +15,11 @@
 namespace {
 constexpr int kTargetWidth = 1620;
 constexpr int kJpegQuality = 90;
+// Hard cap on the reader-pages disk cache. Mirrors ImageCache's 512 MB
+// QNetworkDiskCache budget. Without it the cache grows without bound: one
+// pre-scaled JPEG per page ever opened, never reclaimed (observed at 1.6 GB
+// / 4000+ files on device).
+constexpr qint64 kMaxCacheBytes = qint64(512) * 1024 * 1024;
 
 QByteArray refererFor(const QUrl &url)
 {
@@ -29,10 +34,21 @@ PageImageCache::PageImageCache(QObject *parent) : QObject(parent)
     m_root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
         + "/reader-pages";
     QDir().mkpath(m_root);
+    // Heal a cache left over-budget by a previous run before we add to it.
+    pruneCache();
 }
 
 void PageImageCache::prepare(const QStringList &urls)
 {
+    // Opening a chapter is the natural, off-the-page-turn-path moment to bound
+    // the cache. Protect this chapter's pages so eviction can never delete what
+    // we're about to prefetch and display.
+    QSet<QString> keep;
+    keep.reserve(urls.size());
+    for (const auto &url : urls)
+        keep.insert(cachePathFor(url));
+    pruneCache(keep);
+
     for (const auto &url : urls)
         displayUrl(url);
 }
@@ -132,6 +148,74 @@ QString PageImageCache::cachePathFor(const QString &url) const
 {
     const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha1).toHex();
     return m_root + "/" + QString::fromLatin1(hash) + ".jpg";
+}
+
+void PageImageCache::pruneCache(const QSet<QString> &keepPaths)
+{
+    QDir dir(m_root);
+    if (!dir.exists())
+        return;
+
+    // Oldest first: QDir::Time sorts newest-first, QDir::Reversed flips it.
+    // mtime is set when a page is (re)written, so this evicts the pages that
+    // have gone longest without being fetched, an LRU-by-write policy.
+    const QFileInfoList entries =
+        dir.entryInfoList(QStringList() << "*.jpg", QDir::Files, QDir::Time | QDir::Reversed);
+
+    qint64 total = 0;
+    for (const QFileInfo &fi : entries)
+        total += fi.size();
+
+    if (total <= kMaxCacheBytes)
+        return;
+
+    QSet<QString> removed;
+    for (const QFileInfo &fi : entries) {
+        if (total <= kMaxCacheBytes)
+            break;
+        const QString path = fi.absoluteFilePath();
+        if (keepPaths.contains(path))
+            continue;
+        const qint64 sz = fi.size();
+        if (QFile::remove(path)) {
+            total -= sz;
+            removed.insert(path);
+        }
+    }
+
+    if (removed.isEmpty())
+        return;
+
+    // Drop in-memory resolved entries pointing at files we just deleted, else
+    // displayUrl() would hand QML a cached path that no longer exists. (Failure
+    // sentinels store the original http url as the value; QUrl::toLocalFile()
+    // yields "" for those, which never matches a removed absolute path.)
+    for (auto it = m_resolved.begin(); it != m_resolved.end();) {
+        if (removed.contains(QUrl(it.value()).toLocalFile()))
+            it = m_resolved.erase(it);
+        else
+            ++it;
+    }
+
+    qInfo() << "[PageImageCache] pruned" << removed.size()
+            << "page(s); cache now ~" << (total / (1024 * 1024)) << "MB";
+}
+
+qint64 PageImageCache::sizeOnDisk() const
+{
+    qint64 total = 0;
+    const QFileInfoList entries = QDir(m_root).entryInfoList(QDir::Files);
+    for (const QFileInfo &fi : entries)
+        total += fi.size();
+    return total;
+}
+
+void PageImageCache::clear()
+{
+    m_resolved.clear();
+    QDir(m_root).removeRecursively();
+    QDir().mkpath(m_root);
+    emit changed();
 }
 
 bool PageImageCache::saveDisplayImage(const QByteArray &data, const QString &path) const
