@@ -68,7 +68,7 @@ struct ContentView: View {
             StepRow(index: 3, title: "Scanly",
                     subtitle: "The manga reader itself. Tap its tile to open.",
                     eta: "10 s",
-                    version: "v0.3.0",
+                    version: "v0.4.0",
                     status: model.scanlyStatus) {
                 Task { await model.installScanly() }
             }
