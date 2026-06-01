@@ -44,7 +44,7 @@ enum Installer {
         )
 
         // rebuild_hashtable bounces xochitl, which kicks the user back to
-        // the lock screen — they need to be there to type the passcode.
+        // the lock screen, so they need to be there to type the passcode.
         sink.notice("The tablet is about to restart. Keep it awake (tap the screen every now and then) and enter your passcode if prompted, otherwise the install may stall.")
         log("running rebuild_hashtable (~30 s, xochitl will restart)…")
         do {
@@ -67,7 +67,7 @@ enum Installer {
         try await waitForXochitl(ssh: ssh, target: target, log: log)
 
         // start can silently fail to install the drop-in (SSH cut, tmpfs
-        // race) — confirm xovi.so is actually in xochitl, retry once if not.
+        // race), so confirm xovi.so is actually in xochitl, retry once if not.
         for attempt in 1...2 {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             let check = (try? await ssh.run(target, command:

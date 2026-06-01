@@ -168,9 +168,13 @@ final class InstallerModel: ObservableObject {
             self.appendLog("→ restarting xochitl (XOVI reload)")
         }
         do {
-            // Background it so SSH doesn't die with xochitl.
+            // Run xovi/start, not a bare `systemctl restart xochitl`. The
+            // LD_PRELOAD drop-in that injects xovi.so lives on a tmpfs that a
+            // reboot wipes, so a plain restart brings xochitl back vanilla
+            // (no AppLoad). xovi/start recreates the drop-in, then restarts
+            // xochitl itself. Backgrounded so SSH doesn't die with xochitl.
             _ = try await ssh.run(target, command:
-                "nohup sh -c 'systemctl restart xochitl' >/dev/null 2>&1 &"
+                "nohup sh -c '/home/root/xovi/start < /dev/null' >/dev/null 2>&1 &"
             )
         } catch {
             await MainActor.run {
@@ -225,7 +229,7 @@ final class InstallerModel: ObservableObject {
         await probe()
     }
 
-    // Buffered, batched log writes — rebuild_hashtable spews hundreds of
+    // Buffered, batched log writes: rebuild_hashtable spews hundreds of
     // lines/sec and SwiftUI can't keep up redrawing on every line.
     private var pendingLog: String = ""
     private var flushTask: Task<Void, Never>? = nil

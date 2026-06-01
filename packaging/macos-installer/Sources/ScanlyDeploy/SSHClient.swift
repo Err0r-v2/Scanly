@@ -8,7 +8,7 @@ struct SSHTarget {
     var password: String = ""
     var port: Int = 22
 
-    // Per-app known_hosts and no host-key prompt — a re-flashed device
+    // Per-app known_hosts and no host-key prompt: a re-flashed device
     // shouldn't break the installer.
     func sshOpts() -> [String] {
         let kh = SSHClient.knownHostsPath

@@ -131,7 +131,7 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .disabled(model.deviceStatus == .offline || model.isBusy)
             }
-            Text("Restart XOVI - in case AppLoad doesn't appear after install.")
+            Text("Restart XOVI - in case AppLoad doesn't appear after install, or after a reboot.")
                 .font(Theme.body(11))
                 .foregroundColor(Theme.inkFaint)
                 .padding(.leading, 2)
