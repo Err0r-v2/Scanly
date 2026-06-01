@@ -179,6 +179,12 @@ Page {
         return ""
     }
     property int downloadGen: 0
+    // All re-evaluate on every manifest change (downloadGen bumps with it).
+    readonly property int downloadedCount: (page.downloadGen,
+        downloads.downloadedCountForManga(page.mangaId))
+    readonly property bool hasDownloads: page.downloadedCount > 0
+    readonly property bool downloading: (page.downloadGen,
+        downloads.hasActiveDownloadsForManga(page.mangaId))
     Connections {
         target: downloads
         function onChapterDownloadProgress(cid, done, total) {
@@ -189,6 +195,13 @@ Page {
         function onChapterDownloadFinished(cid) {
             const s = Object.assign({}, page.downloadStates)
             s[cid] = { state: "downloaded" }
+            page.downloadStates = s
+            page.downloadGen++
+        }
+        function onChapterDownloadFailed(cid) {
+            // Clear the stale "downloading" marker so the row offers a retry.
+            const s = Object.assign({}, page.downloadStates)
+            delete s[cid]
             page.downloadStates = s
             page.downloadGen++
         }
@@ -260,7 +273,7 @@ Page {
                             border.width: 2
                             Text {
                                 anchors.centerIn: parent
-                                text: "DL ALL"
+                                text: page.downloading ? "CANCEL" : "DL ALL"
                                 font.family: Theme.mono
                                 font.pixelSize: 20
                                 font.letterSpacing: 1.0
@@ -270,6 +283,10 @@ Page {
                         MouseArea {
                             anchors.fill: parent
                             onClicked: {
+                                if (page.downloading) {
+                                    downloads.cancelDownloadsForManga(page.mangaId)
+                                    return
+                                }
                                 page.ensureFollowed()
                                 const s = Object.assign({}, page.downloadStates)
                                 for (var i = 0; i < page.chapters.length; i++) {
@@ -313,6 +330,49 @@ Page {
                         }
                     }
                 }
+
+                // Delete every offline chapter downloaded for this manga.
+                // Two-tap confirm since it is bulk and irreversible.
+                Item {
+                    id: deleteAllBtn
+                    Layout.preferredWidth: 240
+                    Layout.preferredHeight: 52
+                    visible: page.hasDownloads
+                    property bool armed: false
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "transparent"
+                        border.color: deleteAllBtn.armed ? Theme.seal : Theme.ink
+                        border.width: 2
+                        Text {
+                            anchors.centerIn: parent
+                            text: deleteAllBtn.armed ? "CONFIRM DELETE" : "DELETE DOWNLOADS"
+                            font.family: Theme.mono
+                            font.pixelSize: 18
+                            font.letterSpacing: 1.0
+                            color: deleteAllBtn.armed ? Theme.seal : Theme.ink
+                        }
+                    }
+                    Timer {
+                        id: deleteArmTimer
+                        interval: 3000
+                        onTriggered: deleteAllBtn.armed = false
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            if (deleteAllBtn.armed) {
+                                deleteAllBtn.armed = false
+                                deleteArmTimer.stop()
+                                downloads.removeAllForManga(page.mangaId)
+                            } else {
+                                deleteAllBtn.armed = true
+                                deleteArmTimer.restart()
+                            }
+                        }
+                    }
+                }
             }
 
             ColumnLayout {
@@ -320,13 +380,6 @@ Page {
                 Layout.alignment: Qt.AlignTop
                 spacing: 4
 
-                Text {
-                    text: "SCAN MIRRORS · " + page.chapters.length + " CHAPTERS"
-                    font.family: Theme.mono
-                    font.pixelSize: 20
-                    font.letterSpacing: 1.2
-                    color: Theme.inkMute
-                }
                 Text {
                     text: page.mangaTitle
                     font.family: Theme.serif
@@ -490,28 +543,37 @@ Page {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.topMargin: 18
-            Layout.bottomMargin: 10
-            Text {
-                text: "Chapters"
-                font.family: Theme.serif
-                font.italic: true
-                font.weight: Font.DemiBold
-                font.pixelSize: 44
-                color: Theme.ink
-            }
-            Text {
-                Layout.leftMargin: 12
-                text: (page.searchQuery === "" ? page.chapters.length
-                       : page.filteredChapters().length + " / " + page.chapters.length)
-                       + " CHAPTERS"
-                font.family: Theme.mono
-                font.pixelSize: 20
-                font.letterSpacing: 1.0
-                color: Theme.inkMute
+            Layout.topMargin: 14
+            Layout.bottomMargin: 14
+            // Stack the serif title over the mono meta. Side by side they never
+            // align across the 44px-serif / 20px-mono gap, so they read as a
+            // title block instead, matching SettingsPage's title + subtitle.
+            ColumnLayout {
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 0
+                Text {
+                    text: "Chapters"
+                    font.family: Theme.serif
+                    font.italic: true
+                    font.weight: Font.DemiBold
+                    font.pixelSize: 44
+                    color: Theme.ink
+                }
+                Text {
+                    text: (page.searchQuery === "" ? page.chapters.length
+                           : page.filteredChapters().length + " / " + page.chapters.length)
+                           + " CHAPTERS"
+                           + (page.downloadedCount > 0
+                              ? " · " + page.downloadedCount + " DOWNLOADED" : "")
+                    font.family: Theme.mono
+                    font.pixelSize: 20
+                    font.letterSpacing: 1.0
+                    color: Theme.inkMute
+                }
             }
             Item { Layout.fillWidth: true }
             Item {
+                Layout.alignment: Qt.AlignVCenter
                 Layout.preferredWidth: sortLabel.implicitWidth + 28
                 Layout.preferredHeight: 46
                 Rectangle {

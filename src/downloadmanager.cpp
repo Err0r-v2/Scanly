@@ -65,7 +65,7 @@ void DownloadManager::downloadChapter(const QString &chapterId,
                                       const QString &coverUrl)
 {
     ensureCoverDownloaded(mangaId, coverUrl);
-    if (m_jobs.contains(chapterId)) return;
+    if (m_jobs.contains(chapterId) || m_pendingIds.contains(chapterId)) return;
     if (isDownloaded(chapterId)) {
         emit chapterDownloadFinished(chapterId);
         return;
@@ -77,9 +77,28 @@ void DownloadManager::downloadChapter(const QString &chapterId,
     j.chapterTitle = chapterTitle;
     j.chapterNumber = chapterNumber;
     j.coverUrl = coverUrl;
-    m_jobs.insert(chapterId, j);
+    // Queue it. pumpQueue() starts it now if a slot is free, otherwise it waits
+    // its turn. This caps concurrent chapters so "DL ALL" on a 1000+ chapter
+    // series fetches 5 at a time instead of flooding the network at once.
+    m_pending.enqueue(j);
+    m_pendingIds.insert(chapterId);
     emit manifestChanged();
-    m_client->fetchChapterPages(chapterId);
+    pumpQueue();
+}
+
+void DownloadManager::pumpQueue()
+{
+    constexpr int kMaxConcurrentChapters = 5;
+    while (m_jobs.size() < kMaxConcurrentChapters && !m_pending.isEmpty()) {
+        Job j = m_pending.dequeue();
+        m_pendingIds.remove(j.chapterId);
+        // It may have started or finished by another path while queued.
+        if (m_jobs.contains(j.chapterId) || isDownloaded(j.chapterId))
+            continue;
+        const QString cid = j.chapterId;
+        m_jobs.insert(cid, j);
+        m_client->fetchChapterPages(cid);
+    }
 }
 
 QString DownloadManager::coverFilePath(const QString &mangaId) const
@@ -183,6 +202,7 @@ void DownloadManager::dispatchPage(const QString &chapterId, int index)
             m_jobs.remove(chapterId);
             emit chapterDownloadFailed(chapterId, err);
             emit manifestChanged();
+            pumpQueue();
             return;
         }
 
@@ -192,6 +212,7 @@ void DownloadManager::dispatchPage(const QString &chapterId, int index)
             m_jobs.remove(chapterId);
             emit chapterDownloadFailed(chapterId, "Save failed");
             emit manifestChanged();
+            pumpQueue();
             return;
         }
 
@@ -223,6 +244,7 @@ void DownloadManager::finalizeJob(const QString &chapterId)
     m_jobs.remove(chapterId);
     emit chapterDownloadFinished(chapterId);
     emit manifestChanged();
+    pumpQueue();   // a slot freed, start the next queued chapter
 }
 
 bool DownloadManager::saveImage(const QByteArray &data, const QString &outPath)
@@ -269,6 +291,106 @@ void DownloadManager::removeChapter(const QString &chapterId)
     saveManifest();
     emit chapterRemoved(chapterId);
     emit manifestChanged();
+}
+
+void DownloadManager::removeAllForManga(const QString &mangaId)
+{
+    if (mangaId.isEmpty()) return;
+
+    // Drop this manga's chapters still waiting in the queue.
+    QQueue<Job> keep;
+    while (!m_pending.isEmpty()) {
+        Job j = m_pending.dequeue();
+        if (j.mangaId == mangaId)
+            m_pendingIds.remove(j.chapterId);
+        else
+            keep.enqueue(j);
+    }
+    m_pending = keep;
+
+    // Cancel in-flight jobs for this manga. Removing the job makes its pending
+    // page replies no-op (each bails when it can't find its job).
+    const QStringList active = m_jobs.keys();
+    for (const QString &cid : active) {
+        if (m_jobs.value(cid).mangaId == mangaId) {
+            m_jobs.remove(cid);
+            emit chapterRemoved(cid);
+        }
+    }
+
+    // Delete the downloaded chapters (manifest entries + page files).
+    QStringList done;
+    for (auto it = m_manifest.begin(); it != m_manifest.end(); ++it) {
+        if (it.value().isObject()
+            && it.value().toObject().value("mangaId").toString() == mangaId)
+            done << it.key();
+    }
+    for (const QString &cid : done) {
+        QDir(m_root + "/" + cid).removeRecursively();
+        m_manifest.remove(cid);
+        emit chapterRemoved(cid);
+    }
+
+    // Nothing left for this manga, drop its cached cover too.
+    const QString cover = coverFilePath(mangaId);
+    if (!cover.isEmpty()) QFile::remove(cover);
+
+    saveManifest();
+    emit manifestChanged();
+    pumpQueue();   // freed slots may let another manga's queued chapters start
+}
+
+void DownloadManager::cancelDownloadsForManga(const QString &mangaId)
+{
+    if (mangaId.isEmpty()) return;
+
+    // Drop this manga's queued (not-yet-started) chapters.
+    QQueue<Job> keep;
+    while (!m_pending.isEmpty()) {
+        Job j = m_pending.dequeue();
+        if (j.mangaId == mangaId) {
+            m_pendingIds.remove(j.chapterId);
+            emit chapterRemoved(j.chapterId);   // clears the optimistic UI state
+        } else {
+            keep.enqueue(j);
+        }
+    }
+    m_pending = keep;
+
+    // Abort in-flight chapters: dropping the job makes its page replies no-op,
+    // then bin the partial dir. Already-completed chapters stay untouched.
+    const QStringList active = m_jobs.keys();
+    for (const QString &cid : active) {
+        if (m_jobs.value(cid).mangaId != mangaId) continue;
+        m_jobs.remove(cid);
+        QDir(m_root + "/" + cid).removeRecursively();
+        emit chapterRemoved(cid);
+    }
+
+    emit manifestChanged();
+    pumpQueue();   // freed slots may let another manga's queue advance
+}
+
+bool DownloadManager::hasActiveDownloadsForManga(const QString &mangaId) const
+{
+    if (mangaId.isEmpty()) return false;
+    for (auto it = m_jobs.begin(); it != m_jobs.end(); ++it)
+        if (it.value().mangaId == mangaId) return true;
+    for (const Job &j : m_pending)
+        if (j.mangaId == mangaId) return true;
+    return false;
+}
+
+int DownloadManager::downloadedCountForManga(const QString &mangaId) const
+{
+    if (mangaId.isEmpty()) return 0;
+    int n = 0;
+    for (auto it = m_manifest.begin(); it != m_manifest.end(); ++it) {
+        if (it.value().isObject()
+            && it.value().toObject().value("mangaId").toString() == mangaId)
+            ++n;
+    }
+    return n;
 }
 
 QVariantList DownloadManager::downloadedMangas() const
