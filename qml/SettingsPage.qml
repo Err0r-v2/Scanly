@@ -17,6 +17,28 @@ Page {
         return false
     }
 
+    // Regenerable on-disk caches: reader pages + cover/thumbnail network cache.
+    // Downloaded chapters are user data and are left alone.
+    property double cacheBytes: 0
+
+    function refreshCacheSize() {
+        page.cacheBytes = imageCache.sizeOnDisk() + pageImages.sizeOnDisk()
+    }
+    function formatBytes(n) {
+        var mb = n / (1024 * 1024)
+        if (mb >= 1024) return (mb / 1024).toFixed(2) + " GB"
+        if (mb >= 10) return Math.round(mb) + " MB"
+        return mb.toFixed(1) + " MB"
+    }
+    function clearCache() {
+        imageCache.clear()
+        pageImages.clear()
+        page.refreshCacheSize()
+        epaper.partialRefresh()
+    }
+
+    Component.onCompleted: page.refreshCacheSize()
+
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 48
@@ -401,6 +423,86 @@ Page {
                             font.letterSpacing: 1.2
                             color: Theme.inkMute
                             elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 36
+            spacing: 0
+
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: Math.max(124, storageRow.implicitHeight + 24)
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 2
+                    color: Theme.ink
+                }
+
+                RowLayout {
+                    id: storageRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 4
+                    anchors.rightMargin: 4
+                    anchors.topMargin: 12
+                    anchors.bottomMargin: 12
+                    spacing: 28
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Text {
+                            text: "Clear cache"
+                            font.family: Theme.serif
+                            font.pixelSize: 36
+                            color: Theme.ink
+                        }
+                        Text {
+                            text: "Cached reader pages and cover images. Downloaded chapters are kept."
+                            font.family: Theme.serif
+                            font.italic: true
+                            font.pixelSize: 24
+                            color: Theme.inkSoft
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    // Tap to clear. Shows the current estimated cache size and
+                    // dims to non-interactive when there is nothing to clear.
+                    Item {
+                        id: clearBox
+                        Layout.preferredWidth: 224
+                        Layout.preferredHeight: 60
+                        property bool armed: page.cacheBytes > 0
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: "transparent"
+                            border.color: Theme.ink
+                            border.width: 2
+                            opacity: clearBox.armed ? 1.0 : 0.4
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            text: page.cacheBytes > 0 ? page.formatBytes(page.cacheBytes) : "Empty"
+                            font.family: Theme.mono
+                            font.pixelSize: 24
+                            font.letterSpacing: 1.2
+                            color: Theme.ink
+                            opacity: clearBox.armed ? 1.0 : 0.4
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: clearBox.armed
+                            onClicked: page.clearCache()
                         }
                     }
                 }
