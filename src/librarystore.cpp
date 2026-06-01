@@ -1,6 +1,7 @@
 #include "librarystore.h"
 
 #include <QStandardPaths>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -70,12 +71,15 @@ void LibraryStore::unfollow(const QString &id)
 
 bool LibraryStore::isFollowed(const QString &id) const { return indexOf(id) >= 0; }
 
-void LibraryStore::updatePosition(const QString &id, const QString &chapterId, int pageIndex)
+void LibraryStore::updatePosition(const QString &id, const QString &chapterId,
+                                  int pageIndex, const QString &chapterLabel)
 {
     const int i = indexOf(id);
     if (i < 0) return;
     m_entries[i].lastChapterId = chapterId;
     m_entries[i].lastPageIndex = pageIndex;
+    m_entries[i].lastChapterLabel = chapterLabel;
+    m_entries[i].lastReadAt = QDateTime::currentMSecsSinceEpoch();
     const auto idx = index(i);
     emit dataChanged(idx, idx, {LastChapterIdRole, LastPageIndexRole});
     save();
@@ -92,6 +96,7 @@ QVariantMap LibraryStore::get(const QString &id) const
         {"coverUrl", e.coverUrl},
         {"lastChapterId", e.lastChapterId},
         {"lastPageIndex", e.lastPageIndex},
+        {"lastChapterLabel", e.lastChapterLabel},
     };
 }
 
@@ -105,7 +110,27 @@ QVariantMap LibraryStore::entryAt(int row) const
         {"coverUrl", e.coverUrl},
         {"lastChapterId", e.lastChapterId},
         {"lastPageIndex", e.lastPageIndex},
+        {"lastChapterLabel", e.lastChapterLabel},
     };
+}
+
+QVariantMap LibraryStore::firstEntry() const
+{
+    if (m_entries.isEmpty()) return {};
+    // Pick the series read most recently: latest page-turn time among entries
+    // that have actually been opened (a non-empty chapter).
+    int best = -1;
+    qint64 bestAt = -1;
+    for (int i = 0; i < m_entries.size(); ++i) {
+        const auto &e = m_entries[i];
+        if (!e.lastChapterId.isEmpty() && e.lastReadAt >= bestAt) {
+            bestAt = e.lastReadAt;
+            best = i;
+        }
+    }
+    // Nothing opened yet: fall back to the most recently followed series.
+    if (best < 0) best = m_entries.size() - 1;
+    return entryAt(best);
 }
 
 void LibraryStore::load()
@@ -121,6 +146,8 @@ void LibraryStore::load()
         e.coverUrl = o.value("coverUrl").toString();
         e.lastChapterId = o.value("lastChapterId").toString();
         e.lastPageIndex = o.value("lastPageIndex").toInt();
+        e.lastChapterLabel = o.value("lastChapterLabel").toString();
+        e.lastReadAt = o.value("lastReadAt").toInteger();
         m_entries.append(e);
     }
 }
@@ -135,6 +162,8 @@ void LibraryStore::save() const
             {"coverUrl", e.coverUrl},
             {"lastChapterId", e.lastChapterId},
             {"lastPageIndex", e.lastPageIndex},
+            {"lastChapterLabel", e.lastChapterLabel},
+            {"lastReadAt", e.lastReadAt},
         });
     }
     QFile f(m_path);

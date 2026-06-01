@@ -87,7 +87,8 @@ Page {
 
     onCurrentPageChanged: {
         if (page.mangaId !== "" && libraryStore.isFollowed(page.mangaId))
-            libraryStore.updatePosition(page.mangaId, page.chapterId, page.currentPage)
+            libraryStore.updatePosition(page.mangaId, page.chapterId,
+                                        page.currentPage, page.chapterNumber())
         page.maybePreloadNextChapter()
     }
 
@@ -216,6 +217,22 @@ Page {
         if (tail && tail.length > 1)
             return prefix + tail[1].replace("-", ".")
         return prefix.trim()
+    }
+
+    // Bare chapter number (no "CH." prefix) for the library resume label.
+    function chapterNumber() {
+        for (var i = 0; i < page.chapterList.length; i++) {
+            if (page.chapterList[i].id === page.chapterId) {
+                const num = page.chapterList[i].attributes.chapter
+                if (num && num !== "") return String(num)
+                break
+            }
+        }
+        const named = page.chapterId.match(/(?:chapitre|chapter)-([0-9]+(?:[.-][0-9]+)?)/i)
+        if (named && named.length > 1) return named[1].replace("-", ".")
+        const tail = page.chapterId.match(/(?:%2F|\/)([0-9]+(?:[.\-][0-9]+)?)(?:%2F|\/)?$/i)
+        if (tail && tail.length > 1) return tail[1].replace("-", ".")
+        return ""
     }
 
     function pageRangeLabel() {

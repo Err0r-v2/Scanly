@@ -101,9 +101,12 @@ Page {
                         Layout.topMargin: 6
                     }
                     Text {
-                        text: page.hasEntry && page.continueEntry.lastChapterId !== ""
-                            ? "Resume at page " + (page.continueEntry.lastPageIndex + 1)
-                            : "No chapter in progress · open series"
+                        text: (!page.hasEntry || page.continueEntry.lastChapterId === "")
+                            ? "No chapter in progress · open series"
+                            : (page.continueEntry.lastChapterLabel && page.continueEntry.lastChapterLabel !== ""
+                               ? "Resume at chapter " + page.continueEntry.lastChapterLabel
+                                 + ", page " + (page.continueEntry.lastPageIndex + 1)
+                               : "Resume at page " + (page.continueEntry.lastPageIndex + 1))
                         font.family: Theme.serif
                         font.italic: true
                         font.pixelSize: 34
